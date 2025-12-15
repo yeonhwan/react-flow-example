@@ -13,9 +13,12 @@ import {
   MiniMap,
   Panel,
   useReactFlow,
+  useStoreApi,
 } from "@xyflow/react";
 import { resolveCollisions, getViewportCenterPosition } from "./utils/collision";
 import { createNode, createGroupNode, getNodeBaseSize } from "./utils/node-factory";
+
+const MIN_DISTANCE = 150;
 
 interface FlowDiagramProps {
   nodes: Node[];
@@ -34,7 +37,8 @@ export const FlowDiagram = ({
   setNodes,
   setEdges,
 }: FlowDiagramProps) => {
-  const { screenToFlowPosition } = useReactFlow();
+  const store = useStoreApi();
+  const { screenToFlowPosition, getInternalNode } = useReactFlow();
   const [nodeId, setNodeId] = useState(5);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
@@ -46,6 +50,64 @@ export const FlowDiagram = ({
       setEdges((eds) => addEdge({ ...connection, type: "smoothstep" }, eds));
     },
     [setEdges],
+  );
+
+  // Get closest edge for proximity connect
+  const getClosestEdge = useCallback(
+    (node: Node) => {
+      const { nodeLookup } = store.getState();
+      const internalNode = getInternalNode(node.id);
+
+      if (!internalNode) return null;
+
+      const closestNode = Array.from(nodeLookup.values()).reduce(
+        (res, n) => {
+          if (n.id !== internalNode.id) {
+            const dx =
+              n.internals.positionAbsolute.x -
+              internalNode.internals.positionAbsolute.x;
+            const dy =
+              n.internals.positionAbsolute.y -
+              internalNode.internals.positionAbsolute.y;
+            const d = Math.sqrt(dx * dx + dy * dy);
+
+            if (d < res.distance && d < MIN_DISTANCE) {
+              res.distance = d;
+              res.node = n;
+            }
+          }
+
+          return res;
+        },
+        {
+          distance: Number.MAX_VALUE,
+          node: null as typeof nodeLookup extends Map<string, infer N> ? N | null : null,
+        },
+      );
+
+      if (!closestNode.node) {
+        return null;
+      }
+
+      const closeNodeIsSource =
+        closestNode.node.internals.positionAbsolute.x <
+        internalNode.internals.positionAbsolute.x;
+
+      return {
+        id: closeNodeIsSource
+          ? `${closestNode.node.id}-${node.id}`
+          : `${node.id}-${closestNode.node.id}`,
+        source: closeNodeIsSource ? closestNode.node.id : node.id,
+        target: closeNodeIsSource ? node.id : closestNode.node.id,
+        type: "smoothstep",
+        style: {
+          strokeDasharray: "5 5",
+          stroke: "#999",
+          opacity: 0.5,
+        },
+      };
+    },
+    [store, getInternalNode],
   );
 
   // Add new node at viewport center
@@ -157,17 +219,60 @@ export const FlowDiagram = ({
     });
   }, [setNodes]);
 
-  // Auto-resolve collisions after drag ends
-  const onNodeDragStop = useCallback(() => {
-    setNodes((currentNodes) => {
-      const resolvedNodes = resolveCollisions(currentNodes, {
-        maxIterations: 50,
-        overlapThreshold: 0.5,
-        margin: 10,
+  // Show temporary edge during drag (proximity connect)
+  const onNodeDrag = useCallback(
+    (_: React.MouseEvent, node: Node) => {
+      const closeEdge = getClosestEdge(node);
+
+      setEdges((es) => {
+        const nextEdges = es.filter((e) => e.className !== "temp");
+
+        if (
+          closeEdge &&
+          !nextEdges.find(
+            (ne) => ne.source === closeEdge.source && ne.target === closeEdge.target,
+          )
+        ) {
+          nextEdges.push({ ...closeEdge, className: "temp" });
+        }
+
+        return nextEdges;
       });
-      return resolvedNodes;
-    });
-  }, [setNodes]);
+    },
+    [getClosestEdge, setEdges],
+  );
+
+  // Auto-resolve collisions and proximity connect after drag ends
+  const onNodeDragStop = useCallback(
+    (_: React.MouseEvent, node: Node) => {
+      const closeEdge = getClosestEdge(node);
+
+      setEdges((es) => {
+        const nextEdges = es.filter((e) => e.className !== "temp");
+
+        if (
+          closeEdge &&
+          !nextEdges.find(
+            (ne) => ne.source === closeEdge.source && ne.target === closeEdge.target,
+          )
+        ) {
+          nextEdges.push(closeEdge);
+        }
+
+        return nextEdges;
+      });
+
+      setNodes((currentNodes) => {
+        const resolvedNodes = resolveCollisions(currentNodes, {
+          maxIterations: 50,
+          overlapThreshold: 0.5,
+          margin: 10,
+        });
+        return resolvedNodes;
+      });
+    },
+    [getClosestEdge, setEdges, setNodes],
+  );
 
   return (
     <div className="w-full h-full relative">
@@ -179,6 +284,7 @@ export const FlowDiagram = ({
         onConnect={onConnect}
         onNodeClick={onNodeClick}
         onNodeDoubleClick={onNodeDoubleClick}
+        onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
         onPaneClick={onPaneClick}
         fitView

@@ -3,6 +3,16 @@
   height: 100vh;
 }
 
+/* Temporary edge style for proximity connect */
+.react-flow__edge.temp {
+  opacity: 0.5;
+}
+
+.react-flow__edge.temp path {
+  stroke-dasharray: 5 5;
+  stroke: #999;
+}
+
 .logo {
   height: 6em;
   padding: 1.5em;
