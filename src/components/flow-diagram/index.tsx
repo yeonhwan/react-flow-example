@@ -15,6 +15,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { resolveCollisions, getViewportCenterPosition } from "./utils/collision";
+import { createNode, createGroupNode, getNodeBaseSize } from "./utils/node-factory";
 
 interface FlowDiagramProps {
   nodes: Node[];
@@ -56,16 +57,10 @@ export const FlowDiagram = ({
         y: window.innerHeight / 2,
       });
 
-      const position = getViewportCenterPosition(viewportCenter, 150, 40);
+      const baseSize = getNodeBaseSize("default");
+      const position = getViewportCenterPosition(viewportCenter, baseSize.width, baseSize.height);
 
-      const newNode: Node = {
-        id: `${nodeId}`,
-        type: "default",
-        data: { label: `Node ${nodeId}` },
-        position,
-        width: 150,
-        height: 40,
-      };
+      const newNode = createNode(`${nodeId}`, `Node ${nodeId}`, position);
 
       const updatedNodes = [...currentNodes, newNode];
 
@@ -82,33 +77,25 @@ export const FlowDiagram = ({
   // Add new group at viewport center
   const addGroup = useCallback(() => {
     setNodes((currentNodes) => {
-      const groupWidth = 400;
-      const groupHeight = 300;
-
       // Get viewport center in flow coordinates
       const viewportCenter = screenToFlowPosition({
         x: window.innerWidth / 2,
         y: window.innerHeight / 2,
       });
 
-      const position = getViewportCenterPosition(viewportCenter, groupWidth, groupHeight);
+      const baseSize = getNodeBaseSize("group");
+      const position = getViewportCenterPosition(viewportCenter, baseSize.width, baseSize.height);
 
-      const newGroup: Node = {
-        id: `group-${nodeId}`,
-        type: "group",
-        data: { label: `Group ${nodeId}` },
-        position,
-        width: groupWidth,
-        height: groupHeight,
-        style: {
-          width: groupWidth,
-          height: groupHeight,
-          backgroundColor: "rgba(240, 240, 240, 0.5)",
-        },
-      };
+      const newGroup = createGroupNode(`group-${nodeId}`, `Group ${nodeId}`, position);
 
-      // Don't auto-resolve collisions for groups
-      return [...currentNodes, newGroup];
+      const updatedNodes = [...currentNodes, newGroup];
+
+      // Auto-resolve collisions
+      return resolveCollisions(updatedNodes, {
+        maxIterations: 50,
+        overlapThreshold: 0.5,
+        margin: 10,
+      });
     });
     setNodeId((id) => id + 1);
   }, [nodeId, setNodes, screenToFlowPosition]);
